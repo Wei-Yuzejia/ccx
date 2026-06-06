@@ -339,14 +339,28 @@ func ResponsesToOpenAIChatMessages(sess *session.Session, newInput interface{}, 
 		})
 	}
 
-	// 2. 处理历史消息
-	messages = appendResponsesItemsToOpenAIMessages(messages, sess.Messages)
-
-	// 3. 处理新输入
+	// 2. 处理新输入（提前解析，用于去重判断）
 	newItems, err := parseResponsesInput(newInput)
 	if err != nil {
 		return nil, err
 	}
+
+	// 3. 处理历史消息（去重：避免 session 消息与 input 中的历史重复）
+	// 当 Codex Desktop 同时设置 previous_response_id 并在 input 中包含完整对话历史时，
+	// sess.Messages 与 newItems 的前缀会重叠，导致上游收到重复消息，引发空响应。
+	sessionMessages := sess.Messages
+	if len(sessionMessages) > 0 && len(newItems) > 0 {
+		// 使用第一项的 ID 匹配作为去重信号
+		firstSess := sessionMessages[0]
+		firstInput := newItems[0]
+		if firstSess.ID != "" && firstInput.ID != "" && firstSess.ID == firstInput.ID {
+			// input 已包含完整历史，只使用 newItems，跳过 session 消息
+			if len(sessionMessages) <= len(newItems) {
+				sessionMessages = nil
+			}
+		}
+	}
+	messages = appendResponsesItemsToOpenAIMessages(messages, sessionMessages)
 
 	messages = appendResponsesItemsToOpenAIMessages(messages, newItems)
 

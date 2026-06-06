@@ -658,6 +658,7 @@ func handleStreamSuccess(
 	seenCompletedEvent := false
 	seenUsageOnlyEvent := false
 	seenUnknownEvent := false
+	seenEarlyOnly := true // true until we see a non-early event
 	unknownEventType := ""
 
 	for !preflightDone {
@@ -665,7 +666,9 @@ func handleStreamSuccess(
 		case sl := <-lineChan:
 			if !sl.ok {
 				// scanner 结束
-				if preflightHasNonTextContent {
+				// 如果只收到了 response.created / response.in_progress 事件，
+				// 说明上游尚未输出实际内容，不应判定为空响应。
+				if seenEarlyOnly || preflightHasNonTextContent {
 					preflightEmpty = false
 				} else {
 					preflightEmpty = common.IsEffectivelyEmptyStreamText(preflightTextBuf.String())
@@ -723,6 +726,10 @@ func handleStreamSuccess(
 
 			for _, event := range eventsToCheck {
 				seenConvertedEvent = true
+				// 标记已收到非 early 事件
+				if !isResponsesEarlyEvent(event) {
+					seenEarlyOnly = false
+				}
 				if malformed, name := preflightToolTracker.ProcessResponsesEvent(event); malformed {
 					preflightEmpty = true
 					preflightDiagnostic = fmt.Sprintf("malformed tool call: %s", name)
@@ -738,19 +745,24 @@ func handleStreamSuccess(
 					}
 				}
 
-				if !preflightHasNonTextContent && common.HasResponsesSemanticContent(event) && !preflightToolTracker.HasPendingToolCall() {
-					preflightHasNonTextContent = true
-					preflightEmpty = false
-					preflightDone = true
-					break
-				}
+				// Skip response.created / response.in_progress events during preflight.
+				// These events carry no output content and should not trigger empty detection.
+				// The preflight should only evaluate events that carry actual response data.
+				if !isResponsesEarlyEvent(event) {
+					if !preflightHasNonTextContent && common.HasResponsesSemanticContent(event) && !preflightToolTracker.HasPendingToolCall() {
+						preflightHasNonTextContent = true
+						preflightEmpty = false
+						preflightDone = true
+						break
+					}
 
-				extractResponsesTextFromEvent(event, &preflightTextBuf)
+					extractResponsesTextFromEvent(event, &preflightTextBuf)
 
-				// 检查是否有有效内容 delta 事件
-				if !common.IsEffectivelyEmptyStreamText(preflightTextBuf.String()) {
-					preflightDone = true
-					break
+					// 检查是否有有效内容 delta 事件
+					if !common.IsEffectivelyEmptyStreamText(preflightTextBuf.String()) {
+						preflightDone = true
+						break
+					}
 				}
 
 				// 检查是否为 response.completed 事件（流正常结束）
@@ -1298,6 +1310,16 @@ func updateResponsesStreamUsage(collected *responsesStreamUsage, usageData respo
 	}
 }
 
+// isResponsesEarlyEvent 判断事件是否为 SSE 早期无害事件
+// response.created / response.in_progress 不携带实际输出内容，preflight
+// 阶段应忽略它们，避免过早判定空响应。
+func isResponsesEarlyEvent(event string) bool {
+	return strings.Contains(event, `"type":"response.created"`) ||
+		strings.Contains(event, `"type": "response.created"`) ||
+		strings.Contains(event, `"type":"response.in_progress"`) ||
+		strings.Contains(event, `"type": "response.in_progress"`)
+}
+
 // isResponsesCompletedEvent 检测是否为 response.completed 事件
 func isResponsesCompletedEvent(event string) bool {
 	return strings.Contains(event, `"type":"response.completed"`) ||
@@ -1783,6 +1805,7 @@ func firstUnknownResponsesEventType(event string) (string, bool) {
 		"response.reasoning_summary_text.delta": {}, "response.reasoning_summary_text.done": {}, "response.reasoning_summary_part.added": {}, "response.reasoning_summary_part.done": {},
 		"response.output_json.delta": {}, "response.content_part.delta": {}, "response.audio.delta": {}, "response.audio_transcript.delta": {},
 		"response.output_item.added": {}, "response.output_item.done": {}, "response.completed": {},
+		"response.created": {}, "response.in_progress": {},
 	}
 	lines := strings.Split(event, "\n")
 	for _, line := range lines {

@@ -263,6 +263,9 @@ func (cm *ConfigManager) UpdateResponsesUpstream(index int, updates UpstreamUpda
 	if updates.VisionFallbackModel != nil {
 		upstream.VisionFallbackModel = *updates.VisionFallbackModel
 	}
+	if updates.VisionFormat != nil {
+		upstream.VisionFormat = *updates.VisionFormat
+	}
 
 	// 检测配置是否真的发生了变化
 	if !cm.hasConfigChanged(originalConfig, cm.config) {

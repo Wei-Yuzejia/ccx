@@ -141,13 +141,22 @@ func isChatMessageEmpty(msg map[string]interface{}) bool {
 
 // IsResponsesResponseEmpty 判定 Codex Responses 非流式响应是否在语义上为空。
 // 规则：output 为空，或全部 item 均无文本且非 function_call / reasoning / *_call 语义项。
+// 注意：当响应带有 delta / content_part / output_item 等流式标志时，不应判定为空，
+// 因为这些标志说明上游已经产生了有效的流式增量，只是尚未汇聚成最终 output。
 func IsResponsesResponseEmpty(resp *types.ResponsesResponse) bool {
 	if resp == nil {
 		return true
 	}
+	// 当 response 携带流式增量标志时，说明上游已经产生了有效内容，
+	// 不应提前判定为空而触发 failover。
+	if resp.HasDelta || resp.HasContentPart || resp.HasOutputItem {
+		return false
+	}
+	// 无 output 且无流式标志 -> 空
 	if len(resp.Output) == 0 {
 		return true
 	}
+	// 有 output：全部 item 均语义空才判定为空
 	for _, item := range resp.Output {
 		if !isResponsesItemEmpty(item) {
 			return false

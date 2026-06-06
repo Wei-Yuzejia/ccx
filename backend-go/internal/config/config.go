@@ -73,6 +73,7 @@ type UpstreamConfig struct {
 	NoVision            bool     `json:"noVision,omitempty"`            // 整个渠道不支持图片输入
 	NoVisionModels      []string `json:"noVisionModels,omitempty"`      // 不支持图片输入的模型列表（匹配 modelMapping 后的实际模型名）
 	VisionFallbackModel string   `json:"visionFallbackModel,omitempty"` // 含图请求命中 noVisionModels 时使用的替代模型
+	VisionFormat string   `json:"visionFormat,omitempty"` // 图片格式: "openai"(默认) 或 "markdown"(![]())
 }
 
 // DisabledKeyInfo 被拉黑的 API Key 信息
@@ -176,6 +177,7 @@ type UpstreamUpdate struct {
 	NoVision            *bool    `json:"noVision"`
 	NoVisionModels      []string `json:"noVisionModels"`
 	VisionFallbackModel *string  `json:"visionFallbackModel"`
+	VisionFormat        *string  `json:"visionFormat"` // 图片格式: "openai"(默认) 或 "markdown"(![]())
 }
 
 // Config 配置结构

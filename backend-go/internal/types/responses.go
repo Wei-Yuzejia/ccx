@@ -68,6 +68,12 @@ type ResponsesResponse struct {
 	PreviousID string          `json:"previous_id,omitempty"`
 	Usage      ResponsesUsage  `json:"usage"`
 	Created    int64           `json:"created,omitempty"`
+	// HasDelta / HasContentPart / HasOutputItem 用于在流式预检测阶段记录
+	// 上游是否已发送有效的增量事件（delta / content_part / output_item）。
+	// 这些标志仅在 SSE 解析过程中由 handler 设置，不来自 JSON 反序列化。
+	HasDelta      bool
+	HasContentPart bool
+	HasOutputItem bool
 }
 
 // ResponsesUsage Responses API 使用统计

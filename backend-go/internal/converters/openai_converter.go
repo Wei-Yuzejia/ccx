@@ -1,6 +1,8 @@
 package converters
 
 import (
+	"strings"
+
 	"github.com/BenedictKing/ccx/internal/session"
 	"github.com/BenedictKing/ccx/internal/types"
 )
@@ -17,6 +19,11 @@ func (c *OpenAIChatConverter) ToProviderRequest(sess *session.Session, req *type
 	if err != nil {
 		return nil, err
 	}
+
+	// Strips image_url content blocks from all messages except the last user message.
+	// Upstreams like xfyun/xunfei Qwen MaaS reject multi-turn requests that contain
+	// images in historical messages (error code 10045 "image error").
+	messages = stripImagesFromHistory(messages)
 
 	// 构建 OpenAI 请求
 	openaiReq := map[string]interface{}{
@@ -178,4 +185,158 @@ func (c *OpenAICompletionsConverter) FromProviderResponse(resp map[string]interf
 // GetProviderName 获取上游服务名称
 func (c *OpenAICompletionsConverter) GetProviderName() string {
 	return "OpenAI Completions"
+}
+
+// stripImagesFromHistory strips image_url content blocks from all messages
+// except the last user message. This prevents upstreams that don't support
+// multi-turn image conversations from rejecting requests with "image error".
+func stripImagesFromHistory(messages []map[string]interface{}) []map[string]interface{} {
+	if len(messages) <= 1 {
+		return messages
+	}
+
+	// Find the last user message index
+	lastUserIdx := -1
+	for i := len(messages) - 1; i >= 0; i-- {
+		role, _ := messages[i]["role"].(string)
+		if role == "user" {
+			lastUserIdx = i
+			break
+		}
+	}
+	if lastUserIdx < 0 {
+		return messages
+	}
+
+	// Strip image_url blocks from all messages except the last user message
+	for i := range messages {
+		if i == lastUserIdx {
+			continue
+		}
+		messages[i] = stripImageContent(messages[i])
+	}
+	return messages
+}
+
+// stripImageContent removes image_url content blocks from a single message.
+func stripImageContent(msg map[string]interface{}) map[string]interface{} {
+	content, ok := msg["content"]
+	if !ok {
+		return msg
+	}
+
+	switch c := content.(type) {
+	case []interface{}:
+		filtered := make([]interface{}, 0, len(c))
+		for _, part := range c {
+			partMap, ok := part.(map[string]interface{})
+			if !ok {
+				filtered = append(filtered, part)
+				continue
+			}
+			partType, _ := partMap["type"].(string)
+			if partType == "image_url" {
+				continue // strip image blocks
+			}
+			filtered = append(filtered, part)
+		}
+		// If all content was stripped and the message was a user message,
+		// add a placeholder text to avoid empty content
+		if len(filtered) == 0 {
+			role, _ := msg["role"].(string)
+			if role == "user" {
+				filtered = append(filtered, map[string]interface{}{
+					"type": "text",
+					"text": "[image removed from history]",
+				})
+			}
+		}
+		msg["content"] = filtered
+	case []map[string]interface{}:
+		filtered := make([]map[string]interface{}, 0, len(c))
+		for _, part := range c {
+			partType, _ := part["type"].(string)
+			if partType == "image_url" {
+				continue
+			}
+			filtered = append(filtered, part)
+		}
+		if len(filtered) == 0 {
+			role, _ := msg["role"].(string)
+			if role == "user" {
+				filtered = append(filtered, map[string]interface{}{
+					"type": "text",
+					"text": "[image removed from history]",
+				})
+			}
+		}
+		msg["content"] = filtered
+	}
+	return msg
+}
+
+// ConvertImageURLToMarkdown 将 providerReq["messages"] 中的 image_url content block
+// 转换为 markdown 图片语法嵌入 text content 中。
+// 用于兼容不支持 OpenAI image_url 格式的上游（如讯飞星辰 MaaS）。
+// 只有当上游配置了 visionFormat: "markdown" 时才应调用。
+func ConvertImageURLToMarkdown(reqMap map[string]interface{}) map[string]interface{} {
+	messages, ok := reqMap["messages"].([]interface{})
+	if !ok {
+		return reqMap
+	}
+
+	for i, msg := range messages {
+		msgMap, ok := msg.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		content, ok := msgMap["content"]
+		if !ok {
+			continue
+		}
+		contentArr, ok := content.([]interface{})
+		if !ok {
+			continue
+		}
+
+		var parts []string
+		hasImage := false
+
+		for _, block := range contentArr {
+			blockMap, ok := block.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			blockType, _ := blockMap["type"].(string)
+
+			switch blockType {
+			case "text":
+				if text, ok := blockMap["text"].(string); ok {
+					parts = append(parts, text)
+				}
+			case "image_url":
+				hasImage = true
+				if imgObj, ok := blockMap["image_url"].(map[string]interface{}); ok {
+					if url, ok := imgObj["url"].(string); ok && url != "" {
+						parts = append(parts, "\n\n![]("+url+")\n\n")
+					}
+				}
+			}
+		}
+
+		if hasImage {
+			newMsg := make(map[string]interface{})
+			for k, v := range msgMap {
+				if k == "content" {
+					newMsg[k] = strings.Join(parts, "\n")
+				} else {
+					newMsg[k] = v
+				}
+			}
+			messages[i] = newMsg
+		}
+	}
+
+	reqMap["messages"] = messages
+	return reqMap
 }

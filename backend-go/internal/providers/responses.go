@@ -54,6 +54,13 @@ func (p *ResponsesProvider) ConvertBodyToProviderRequest(
 		return nil, bodyBytes, err
 	}
 
+	// Vision 格式转换：将 image_url 转为 markdown（兼容讯飞星辰 MaaS 等上游）
+	if strings.ToLower(upstream.VisionFormat) == "markdown" {
+		if reqMap, ok := providerReq.(map[string]interface{}); ok {
+			providerReq = converters.ConvertImageURLToMarkdown(reqMap)
+		}
+	}
+
 	reqBody, err := utils.MarshalJSONNoEscape(providerReq)
 	if err != nil {
 		return nil, bodyBytes, fmt.Errorf("序列化请求失败: %w", err)

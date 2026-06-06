@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BenedictKing/ccx/internal/config"
+	"github.com/BenedictKing/ccx/internal/converters"
 	"github.com/BenedictKing/ccx/internal/types"
 	"github.com/BenedictKing/ccx/internal/utils"
 	"github.com/gin-gonic/gin"
@@ -76,6 +77,11 @@ func (p *OpenAIProvider) ConvertToProviderRequest(c *gin.Context, upstream *conf
 	}
 	if upstream.FastMode {
 		requestMap["service_tier"] = "priority"
+	}
+
+	// Vision 格式转换：将 image_url 转为 markdown（兼容讯飞星辰 MaaS 等上游）
+	if strings.ToLower(upstream.VisionFormat) == "markdown" {
+		requestMap = converters.ConvertImageURLToMarkdown(requestMap)
 	}
 
 	reqBodyBytes, err := json.Marshal(requestMap)
